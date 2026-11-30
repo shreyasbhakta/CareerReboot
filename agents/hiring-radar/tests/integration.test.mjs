@@ -16,6 +16,13 @@ import { toPublicSignal } from '../format/json.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const dataDir = () => mkdtempSync(join(tmpdir(), 'hr-int-'));
+// Fixture dates are rewritten to yesterday so the CLI's recency window never expires them.
+const freshPosts = () => {
+  const posts = JSON.parse(readFileSync(join(ROOT, 'tests/fixtures/posts.json'), 'utf8')).map((p) => ({ ...p, publishedAt: new Date(Date.now() - 864e5).toISOString() }));
+  const f = join(dataDir(), 'posts.json');
+  writeFileSync(f, JSON.stringify(posts));
+  return f;
+};
 const conns = join(ROOT, 'tests/fixtures/Connections.csv');
 const base = (over = {}) => ({ cfg: cfg(), env: {}, now: NOW, logger: silentLogger, dataDir: dataDir(), connectionsPath: conns, ...over });
 const opts = (o = {}) => ({ dryRun: false, sources: ['all'], ...o });
@@ -299,7 +306,7 @@ const cli = (args, env = {}) => spawnSync(process.execPath, [join(ROOT, 'scan.mj
 
 test('CLI: fixture dry run exits 0, prints scores, writes nothing', () => {
   const dir = dataDir();
-  const r = cli(['--fixture', join(ROOT, 'tests/fixtures/posts.json'), '--days', '30', '--dry-run'], { HIRING_RADAR_DATA_DIR: dir, LINKEDIN_CONNECTIONS_CSV: conns });
+  const r = cli(['--fixture', freshPosts(), '--days', '30', '--dry-run'], { HIRING_RADAR_DATA_DIR: dir, LINKEDIN_CONNECTIONS_CSV: conns });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /DRY RUN/);
   assert.match(r.stdout, /Forward Deployed Engineer/);
@@ -308,7 +315,7 @@ test('CLI: fixture dry run exits 0, prints scores, writes nothing', () => {
 });
 test('CLI: normal fixture run writes the three outputs', () => {
   const dir = dataDir();
-  const r = cli(['--fixture', join(ROOT, 'tests/fixtures/posts.json'), '--days', '30'], { HIRING_RADAR_DATA_DIR: dir });
+  const r = cli(['--fixture', freshPosts(), '--days', '30'], { HIRING_RADAR_DATA_DIR: dir });
   assert.equal(r.status, 0, r.stderr);
   for (const f of ['hiring-signals.tsv', 'hiring-signals.json', 'hiring-radar.md']) assert.ok(existsSync(join(dir, f)), f);
 });
@@ -327,14 +334,14 @@ test('CLI: invalid config exits 2 with a readable message', () => {
   const dir = dataDir();
   const f = join(dir, 'c.yml');
   writeFileSync(f, 'scoring:\n  min_score: 500\n');
-  const r = cli(['--fixture', join(ROOT, 'tests/fixtures/posts.json'), '--dry-run'], { HIRING_RADAR_CONFIG: f, HIRING_RADAR_DATA_DIR: dir });
+  const r = cli(['--fixture', freshPosts(), '--dry-run'], { HIRING_RADAR_CONFIG: f, HIRING_RADAR_DATA_DIR: dir });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /Invalid Hiring Radar configuration/);
   assert.match(r.stderr, /min_score must be 0-100/);
 });
 test('CLI never prints secrets from the environment', () => {
   const secret = 'sk-live-ABCDEFGH1234567890';
-  const r = cli(['--fixture', join(ROOT, 'tests/fixtures/posts.json'), '--dry-run', '--verbose'], { OPENAI_API_KEY: secret, HIRING_RADAR_DATA_DIR: dataDir() });
+  const r = cli(['--fixture', freshPosts(), '--dry-run', '--verbose'], { OPENAI_API_KEY: secret, HIRING_RADAR_DATA_DIR: dataDir() });
   assert.ok(!(r.stdout + r.stderr).includes(secret));
 });
 

@@ -12,10 +12,11 @@ const wf = yaml.load(readFileSync(wfPath, 'utf8'));
 const raw = readFileSync(wfPath, 'utf8');
 const steps = wf.jobs.scan.steps;
 
-test('triggers: manual dispatch and a daily schedule at 07:35 New York (both DST offsets)', () => {
+test('triggers: manual dispatch and one daily schedule, with no local-hour skip gate', () => {
   assert.ok('workflow_dispatch' in wf.on);
-  const crons = wf.on.schedule.map((s) => s.cron);
-  assert.deepEqual(crons.sort(), ['35 11 * * *', '35 12 * * *']);
+  assert.deepEqual(wf.on.schedule.map((s) => s.cron), ['35 11 * * *']);
+  assert.ok(!/TZ=|America\/New_York|date \+%H/.test(raw.replace(/^\s*#.*$/gm, '')), 'a late start must still scan');
+  assert.ok(steps.every((s) => !s.if || !/gate|hour/i.test(s.if)));
 });
 test('no concurrent runs; in-flight runs are never cancelled', () => {
   assert.equal(wf.concurrency.group, 'hiring-radar');
