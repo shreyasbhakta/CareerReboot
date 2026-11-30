@@ -4,9 +4,9 @@ name: Hiring Radar
 # jobs, or submits forms. Results are published as a workflow artifact and job
 # summary — NOT committed (career-ops keeps data/ out of git by design).
 #
-# Schedule: ~07:35 America/New_York. GitHub cron is UTC-only and ignores DST, so
-# two UTC times are listed (11:35 = 07:35 EDT, 12:35 = 07:35 EST) and the
-# "gate" step lets only the one that is 07:xx in New York actually run.
+# Schedule: one run per day at 11:35 UTC (07:35 EDT / 06:35 EST). GitHub cron is
+# UTC-only and starts runs hours late, so there is no local-hour gate: any start
+# time inside the day still scans once. The one-hour DST drift is accepted.
 
 on:
   workflow_dispatch:
@@ -25,8 +25,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "35 11 * * *"   # 07:35 EDT (Mar-Nov); off the :00/:30 peaks, where GitHub delays or drops runs
-    - cron: "35 12 * * *"   # 07:35 EST (Nov-Mar)
+    - cron: "35 11 * * *"   # off the :00/:30 peaks, where GitHub delays or drops runs
 
 # One scan at a time; a late run queues behind the current one instead of killing it.
 concurrency:
@@ -43,28 +42,15 @@ jobs:
     env:
       HIRING_RADAR_DATA_DIR: ${{ github.workspace }}/.hiring-radar-data
     steps:
-      - name: Gate on New York local time (scheduled runs only)
-        id: gate
-        run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            hour="$(TZ=America/New_York date +%H)"
-            echo "New York hour: $hour"
-            if [ "$hour" != "07" ]; then echo "run=false" >> "$GITHUB_OUTPUT"; echo "Not 07:xx in New York; skipping."; exit 0; fi
-          fi
-          echo "run=true" >> "$GITHUB_OUTPUT"
-
       - uses: actions/checkout@v4
-        if: steps.gate.outputs.run == 'true'
 
       - uses: actions/setup-node@v4
-        if: steps.gate.outputs.run == 'true'
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: agents/hiring-radar/package-lock.json
 
       - name: Install dependencies
-        if: steps.gate.outputs.run == 'true'
         # --ignore-scripts: career-ops' postinstall downloads Chromium, which the scanner never uses.
         # career-ops ships no package-lock.json, so it uses `install`; hiring-radar is locked.
         run: |
@@ -72,13 +58,11 @@ jobs:
           npm --prefix agents/hiring-radar ci
 
       - name: Test
-        if: steps.gate.outputs.run == 'true'
         run: |
           npm --prefix agents/hiring-radar test
           npm --prefix agents/career-ops run lint
 
       - name: Restore signal history
-        if: steps.gate.outputs.run == 'true'
         uses: actions/cache@v4
         with:
           path: .hiring-radar-data
@@ -86,7 +70,6 @@ jobs:
           restore-keys: hiring-radar-data-
 
       - name: Materialize optional private inputs
-        if: steps.gate.outputs.run == 'true'
         env:
           CONNECTIONS_B64: ${{ secrets.LINKEDIN_CONNECTIONS_CSV_B64 }}
           CONFIG_YML: ${{ secrets.HIRING_RADAR_CONFIG_YML }}
@@ -103,7 +86,6 @@ jobs:
           fi
 
       - name: Scan
-        if: steps.gate.outputs.run == 'true'
         env:
           # Search providers (any one is enough; the hn + jobs sources need none)
           SEARXNG_URL: ${{ secrets.SEARXNG_URL }}
@@ -135,13 +117,13 @@ jobs:
       - name: Publish digest
         # Withheld on public repos when connection data is loaded: it would expose
         # names from your LinkedIn export.
-        if: always() && steps.gate.outputs.run == 'true' && (github.event.repository.private || env.HR_HAS_CONNECTIONS != 'true')
+        if: always() && (github.event.repository.private || env.HR_HAS_CONNECTIONS != 'true')
         run: |
           md="$HIRING_RADAR_DATA_DIR/hiring-radar.md"
           if [ -f "$md" ]; then cat "$md" >> "$GITHUB_STEP_SUMMARY"; else echo "No digest produced (dry run or failed scan)." >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Upload results
-        if: always() && steps.gate.outputs.run == 'true' && (github.event.repository.private || env.HR_HAS_CONNECTIONS != 'true')
+        if: always() && (github.event.repository.private || env.HR_HAS_CONNECTIONS != 'true')
         uses: actions/upload-artifact@v4
         with:
           name: hiring-radar-${{ github.run_id }}
